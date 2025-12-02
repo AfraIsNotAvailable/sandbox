@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/afra/utcn/anul3/pg/sandbox/out/build/OpenGL/cmake_install.cmake",
+		"/home/afra/utcn/anul3/pg/sandbox/out/build/OpenGL/glfw/cmake_install.cmake",
+		"/home/afra/utcn/anul3/pg/sandbox/out/build/OpenGL/glfw/src/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

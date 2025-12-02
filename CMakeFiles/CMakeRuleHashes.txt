@@ -1,0 +1,21 @@
+# Hashes of file build rules.
+169850d9ebd9daa7f546999cc4fe259e glfw/CMakeFiles/uninstall
+2e329e9461d97371c7660c502a152bf0 glfw/src/CMakeFiles/update_mappings
+0bcc66c93e21492632b0ed7d711fedb7 glfw/src/fractional-scale-v1-client-protocol-code.h
+6e055606198ddcad2003a4d5f18edf7d glfw/src/fractional-scale-v1-client-protocol.h
+eeea76270580b9bbc9a02f4cd5421b5c glfw/src/idle-inhibit-unstable-v1-client-protocol-code.h
+a1fb2c76877dbafc40a6eb54522b8196 glfw/src/idle-inhibit-unstable-v1-client-protocol.h
+74cd69ce73ffdca190ece1df1421d579 glfw/src/pointer-constraints-unstable-v1-client-protocol-code.h
+94e989b19a0f43a8937eacbb5ae86db6 glfw/src/pointer-constraints-unstable-v1-client-protocol.h
+c30c1497d36d8c1b82cad61f5ac36954 glfw/src/relative-pointer-unstable-v1-client-protocol-code.h
+d188b69f38278d52dc8fd3055bbd7808 glfw/src/relative-pointer-unstable-v1-client-protocol.h
+543eedbb0423d0811833e64fae13bd20 glfw/src/viewporter-client-protocol-code.h
+4ca87104b9928726e383de25319f396d glfw/src/viewporter-client-protocol.h
+db85413c21b789c44dc112f196736079 glfw/src/wayland-client-protocol-code.h
+e228ad20c9bb7ab22f9f6c0ae8fac12c glfw/src/wayland-client-protocol.h
+b83f6b90061eec219236fd9b62df877c glfw/src/xdg-activation-v1-client-protocol-code.h
+f69bffef1a0e8358ecaa36e9ea39f80e glfw/src/xdg-activation-v1-client-protocol.h
+f939a066c7174dcd198082788d04f129 glfw/src/xdg-decoration-unstable-v1-client-protocol-code.h
+4feb536d0e1564488e9683e75749085d glfw/src/xdg-decoration-unstable-v1-client-protocol.h
+7217b4b983fbf955b5a26783a5e9fa63 glfw/src/xdg-shell-client-protocol-code.h
+4a049dec0fec00c4bd96b2d33e291a42 glfw/src/xdg-shell-client-protocol.h

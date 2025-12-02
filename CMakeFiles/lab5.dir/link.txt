@@ -1,0 +1,1 @@
+/usr/sbin/c++ -Wl,--dependency-file=CMakeFiles/lab5.dir/link.d CMakeFiles/lab5.dir/main.cpp.o CMakeFiles/lab5.dir/Shader.cpp.o CMakeFiles/lab5.dir/Camera.cpp.o -o lab5  /usr/lib/libOpenGL.so /usr/lib/libGLX.so /usr/lib/libGLU.so glfw/src/libglfw3.a -lGLEW /usr/lib/librt.a -lm -ldl

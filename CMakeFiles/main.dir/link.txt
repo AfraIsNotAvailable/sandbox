@@ -1,0 +1,1 @@
+/usr/sbin/c++ -Wl,--dependency-file=CMakeFiles/main.dir/link.d CMakeFiles/main.dir/main.cpp.o CMakeFiles/main.dir/Shader.cpp.o -o main  /usr/lib/libOpenGL.so /usr/lib/libGLX.so /usr/lib/libGLU.so glfw/src/libglfw3.a -lGLEW /usr/lib/librt.a -lm -ldl

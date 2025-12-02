@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/afra/utcn/anul3/pg/main_project/cmake_install.cmake",
+		"/home/afra/utcn/anul3/pg/main_project/glfw/cmake_install.cmake",
+		"/home/afra/utcn/anul3/pg/main_project/glfw/src/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
