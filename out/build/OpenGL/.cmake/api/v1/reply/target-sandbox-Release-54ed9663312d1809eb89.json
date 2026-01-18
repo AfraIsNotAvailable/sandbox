@@ -2,7 +2,7 @@
 	"artifacts" : 
 	[
 		{
-			"path" : "sandbox"
+			"path" : "/home/afra/utcn/anul3/pg/sandbox/sandbox"
 		}
 	],
 	"backtrace" : 1,
@@ -27,13 +27,13 @@
 			{
 				"command" : 0,
 				"file" : 0,
-				"line" : 40,
+				"line" : 43,
 				"parent" : 0
 			},
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 64,
+				"line" : 67,
 				"parent" : 0
 			},
 			{
@@ -48,7 +48,7 @@
 			{
 				"command" : 2,
 				"file" : 0,
-				"line" : 48,
+				"line" : 51,
 				"parent" : 0
 			}
 		]

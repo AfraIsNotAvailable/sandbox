@@ -8,9 +8,9 @@
 		},
 		"paths" : 
 		{
-			"cmake" : "/usr/sbin/cmake",
-			"cpack" : "/usr/sbin/cpack",
-			"ctest" : "/usr/sbin/ctest",
+			"cmake" : "/usr/bin/cmake",
+			"cpack" : "/usr/bin/cpack",
+			"ctest" : "/usr/bin/ctest",
 			"root" : "/usr/share/cmake"
 		},
 		"version" : 
@@ -18,15 +18,15 @@
 			"isDirty" : false,
 			"major" : 4,
 			"minor" : 2,
-			"patch" : 0,
-			"string" : "4.2.0",
+			"patch" : 1,
+			"string" : "4.2.1",
 			"suffix" : ""
 		}
 	},
 	"objects" : 
 	[
 		{
-			"jsonFile" : "codemodel-v2-a7854193e8cc509deb11.json",
+			"jsonFile" : "codemodel-v2-ae95558e94f06eeb86c6.json",
 			"kind" : "codemodel",
 			"version" : 
 			{
@@ -35,7 +35,7 @@
 			}
 		},
 		{
-			"jsonFile" : "cache-v2-2bc87786be2360eb411a.json",
+			"jsonFile" : "cache-v2-45ebc5e8e6dddf4d0ed2.json",
 			"kind" : "cache",
 			"version" : 
 			{
@@ -44,7 +44,7 @@
 			}
 		},
 		{
-			"jsonFile" : "cmakeFiles-v1-519999cf4a5221fef9a1.json",
+			"jsonFile" : "cmakeFiles-v1-a21ecb3e9212ca6c6864.json",
 			"kind" : "cmakeFiles",
 			"version" : 
 			{
@@ -53,7 +53,7 @@
 			}
 		},
 		{
-			"jsonFile" : "toolchains-v1-e067bccb4145679a3fcb.json",
+			"jsonFile" : "toolchains-v1-c08a5677e0846e14a447.json",
 			"kind" : "toolchains",
 			"version" : 
 			{
@@ -90,7 +90,7 @@
 				"responses" : 
 				[
 					{
-						"jsonFile" : "cache-v2-2bc87786be2360eb411a.json",
+						"jsonFile" : "cache-v2-45ebc5e8e6dddf4d0ed2.json",
 						"kind" : "cache",
 						"version" : 
 						{
@@ -99,7 +99,7 @@
 						}
 					},
 					{
-						"jsonFile" : "codemodel-v2-a7854193e8cc509deb11.json",
+						"jsonFile" : "codemodel-v2-ae95558e94f06eeb86c6.json",
 						"kind" : "codemodel",
 						"version" : 
 						{
@@ -108,7 +108,7 @@
 						}
 					},
 					{
-						"jsonFile" : "toolchains-v1-e067bccb4145679a3fcb.json",
+						"jsonFile" : "toolchains-v1-c08a5677e0846e14a447.json",
 						"kind" : "toolchains",
 						"version" : 
 						{
@@ -117,7 +117,7 @@
 						}
 					},
 					{
-						"jsonFile" : "cmakeFiles-v1-519999cf4a5221fef9a1.json",
+						"jsonFile" : "cmakeFiles-v1-a21ecb3e9212ca6c6864.json",
 						"kind" : "cmakeFiles",
 						"version" : 
 						{

@@ -2,34 +2,71 @@
 
 namespace gps {
 
-    //Camera constructor
+    // Camera constructor
     Camera::Camera(glm::vec3 cameraPosition, glm::vec3 cameraTarget, glm::vec3 cameraUp) {
-        //TODO
         this->cameraPosition = cameraPosition;
         this->cameraTarget = cameraTarget;
-        this->cameraUpDirection = cameraUp;
         
+        // We assume the world 'Up' is strictly Y-axis for the initial calculation
+        this->cameraUpDirection = cameraUp;
+
+        // 1. Calculate the initial Front vector (Target - Position)
+        // This sets the direction we are initially looking
+        this->cameraFrontDirection = glm::normalize(cameraTarget - cameraPosition);
+
+        // 2. Calculate the Right vector
+        // Cross product of Front and World Up gives a vector perpendicular to both (pointing Right)
+        this->cameraRightDirection = glm::normalize(glm::cross(this->cameraFrontDirection, glm::vec3(0.0f, 1.0f, 0.0f)));
+        
+        // 3. Recalculate the local Up vector 
+        // (Start fresh to ensure our camera axis are perfectly 90 degrees)
+        this->cameraUpDirection = glm::normalize(glm::cross(this->cameraRightDirection, this->cameraFrontDirection));
     }
 
-    //return the view matrix, using the glm::lookAt() function
     glm::mat4 Camera::getViewMatrix() {
-        //TODO
-
-        return glm::lookAt(cameraPosition, cameraTarget, this->cameraUpDirection);
+        return glm::lookAt(cameraPosition, cameraPosition + cameraFrontDirection, cameraUpDirection);
     }
 
-    //update the camera internal parameters following a camera move event
     void Camera::move(MOVE_DIRECTION direction, float speed) {
-        //TODO
+        switch (direction) {
+            case MOVE_FORWARD:
+                cameraPosition += cameraFrontDirection * speed;
+                break;
+            case MOVE_BACKWARD:
+                cameraPosition -= cameraFrontDirection * speed;
+                break;
+            case MOVE_RIGHT:
+                cameraPosition += cameraRightDirection * speed;
+                break;
+            case MOVE_LEFT:
+                cameraPosition -= cameraRightDirection * speed;
+                break;
+            case MOVE_UP:
+                cameraPosition += glm::vec3(0.0f, 1.0f, 0.0f) * speed;
+                break;
+            case MOVE_DOWN:
+                cameraPosition -= glm::vec3(0.0f, 1.0f, 0.0f) * speed;
+                break;
+        }
     }
 
-    //update the camera internal parameters following a camera rotate event
-    //yaw - camera rotation around the y axis
-    //pitch - camera rotation around the x axis
     void Camera::rotate(float pitch, float yaw) {
-        //TODO
-    }
+        glm::vec3 front;
+        
+        // Convert Euler Angles (Pitch/Yaw) to a 3D directional vector
+        front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+        front.y = sin(glm::radians(pitch));
+        front.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
 
+        this->cameraFrontDirection = glm::normalize(front);
+
+        // Recalculate Right and Up vectors
+        // We normalize the cross product to get a vector of length 1 pointing right
+        this->cameraRightDirection = glm::normalize(glm::cross(this->cameraFrontDirection, glm::vec3(0.0f, 1.0f, 0.0f)));
+        this->cameraUpDirection = glm::normalize(glm::cross(this->cameraRightDirection, this->cameraFrontDirection));
+    }
+    
+    // --- Public Getters for Main.cpp ---
     glm::vec3 Camera::getPosition() {
         return cameraPosition;
     }

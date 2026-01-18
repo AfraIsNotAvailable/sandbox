@@ -296,6 +296,10 @@ void processInput(GLFWwindow* window)
       myCamera.move(gps::MOVE_LEFT, speed);
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
       myCamera.move(gps::MOVE_RIGHT, speed);
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+      myCamera.move(gps::MOVE_UP, speed);
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
+      myCamera.move(gps::MOVE_DOWN, speed);
   }
 }
 

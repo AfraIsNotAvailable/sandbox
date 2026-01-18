@@ -6,17 +6,17 @@
 
 namespace gps {
     
-    enum MOVE_DIRECTION {MOVE_FORWARD, MOVE_BACKWARD, MOVE_RIGHT, MOVE_LEFT};
+    // Added MOVE_UP and MOVE_DOWN
+    enum MOVE_DIRECTION {MOVE_FORWARD, MOVE_BACKWARD, MOVE_RIGHT, MOVE_LEFT, MOVE_UP, MOVE_DOWN};
     
     class Camera {
-
     public:
         Camera(glm::vec3 cameraPosition, glm::vec3 cameraTarget, glm::vec3 cameraUp);
         glm::mat4 getViewMatrix();
         void move(MOVE_DIRECTION direction, float speed);
         void rotate(float pitch, float yaw);
         
-        // --- ADD THESE TWO GETTERS ---
+        // Getters
         glm::vec3 getPosition();
         glm::vec3 getFrontDirection();
 
@@ -28,5 +28,4 @@ namespace gps {
         glm::vec3 cameraUpDirection;
     };    
 }
-
 #endif /* Camera_hpp */

@@ -36,6 +36,9 @@ file(GLOB SOURCES "src/*.cpp" "src/*.c")
 # Now looking inside the 'headers' folder
 file(GLOB HEADERS "headers/*.hpp" "headers/*.h")
 
+# Output binaries to the root of the project
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # --- Executable ---
 add_executable(sandbox
     ${SOURCES}
