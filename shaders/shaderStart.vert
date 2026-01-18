@@ -7,13 +7,13 @@ layout(location=2) in vec2 vTexCoords;
 out vec3 fNormal;
 out vec4 fPosEye;
 out vec2 fTexCoords;
+out vec4 fPosLightSpace; // New output for shadows
 
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
 uniform mat3 normalMatrix;
-
-// New uniform for outline expansion
+uniform mat4 lightSpaceMatrix; // New uniform
 uniform float outlineThickness; 
 
 void main() 
@@ -22,7 +22,10 @@ void main()
     fPosEye = view * model * vec4(vPosition, 1.0f);
     fNormal = normalize(normalMatrix * vNormal);
 
-    // Apply outline expansion (Inverted Hull method)
+    // Calculate position in light space for shadow lookup
+    fPosLightSpace = lightSpaceMatrix * model * vec4(vPosition, 1.0f);
+
+    // Apply outline expansion
     vec3 pos = vPosition;
     if (outlineThickness > 0.0f) {
         pos += normalize(vNormal) * outlineThickness;
