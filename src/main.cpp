@@ -12,14 +12,26 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "stb_image.h"
 
 #include <iostream>
 #include <fstream>
-#include <sstream>
-#include <string>
 #include <vector>
 #include <map>
 #include <algorithm>
+#include <limits>
+#include <string>
+#include <cstring>
+
+#ifdef _WIN32
+    #include <windows.h>
+    #include <commdlg.h>
+    #undef APIENTRY 
+#else
+    #include <cstdio>
+    #include <memory>
+    #include <array>
+#endif
 
 // --- Prototypes ---
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
@@ -33,14 +45,23 @@ void drawGizmo(glm::mat4 view, glm::mat4 projection, glm::mat4 model);
 void initGrid();
 void drawGrid(glm::mat4 view, glm::mat4 projection);
 void initDefaultTexture();
+void initShadowMap();
+void initSkybox(); // [NEW]
+void drawSkybox(glm::mat4 view, glm::mat4 projection); // [NEW]
+void updateDayNightCycle(); // [NEW]
 void saveScene(const std::string& filename);
 void loadScene(const std::string& filename);
 gps::Model3D* getModel(const std::string& path);
 void selectObjectByRay(GLFWwindow* window, float mouseX, float mouseY);
+GLuint loadTextureFromDisk(const char* path);
+void drawSceneObjects(gps::Shader& shader, bool isShadowPass);
+std::string OpenFileDialog();
 
 // --- Globals ---
 const unsigned int SCR_WIDTH = 1024;
 const unsigned int SCR_HEIGHT = 768;
+const unsigned int SHADOW_WIDTH = 2048;
+const unsigned int SHADOW_HEIGHT = 2048;
 
 gps::Camera myCamera(glm::vec3(0.0f, 2.0f, 5.5f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
@@ -57,9 +78,14 @@ int  renderMode = 0;
 bool showObjContextMenu = false;
 
 // Lighting
-glm::vec3 globalLightDir = glm::vec3(0.0f, 10.0f, 10.0f);
+glm::vec3 globalLightDir = glm::vec3(5.0f, 10.0f, 5.0f);
 glm::vec3 globalLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
 bool sunRainbow = false;
+
+// Day/Night Cycle Globals
+bool enableDayNightCycle = true;
+float timeOfDay = 12.0f; // 0.0 to 24.0, starts at Noon
+float timeSpeed = 1.0f;
 
 glm::vec3 pointLightPos = glm::vec3(2.0f, 1.0f, 0.0f);
 glm::vec3 pointLightColor = glm::vec3(1.0f, 0.0f, 0.0f);
@@ -69,6 +95,7 @@ bool enableSpotLight = true;
 glm::vec3 spotLightColor = glm::vec3(1.0f, 1.0f, 1.0f);
 
 bool enableFog = false;
+glm::vec3 fogColor = glm::vec3(0.1f, 0.1f, 0.1f); // Fog adapts to sky
 bool enableAnimation = false;
 bool useTexture = true;
 bool showGrid = true;
@@ -77,15 +104,26 @@ float deltaTime = 0.0f;
 float lastFrame = 0.0f;
 
 gps::Shader myCustomShader;
+gps::Shader shadowMapShader;
+gps::Shader skyboxShader; // [NEW]
+
 GLuint defaultTextureId;
+GLuint depthMapFBO;
+GLuint depthMap;
+GLuint skyboxVAO, skyboxVBO; // [NEW]
+
 std::map<std::string, gps::Model3D*> loadedModels;
 
-// Gizmo / Grid
 enum TransformMode { MODE_NONE, MODE_MOVE, MODE_ROTATE, MODE_SCALE };
 TransformMode currentMode = MODE_NONE;
 GLuint gizmoVAO, gizmoVBO;
 GLuint gridVAO, gridVBO;
 int gridVertexCount = 0;
+
+char importModelPath[256] = "objects/nanosuit/nanosuit.obj";
+char importTexPath[256] = "";
+float importSolidColor[3] = {1.0f, 1.0f, 1.0f};
+int importMode = 0; 
 
 struct SceneObject
 {
@@ -96,21 +134,86 @@ struct SceneObject
   glm::vec3     rotation;
   glm::vec3     scale;
   bool          isSpinning = false;
+  
+  bool          useCustomTexture = false;
+  GLuint        customTextureID = 0;
+  glm::vec3     solidColor = glm::vec3(1.0f);
+  bool          isSolidColor = false;
 };
 
 std::vector<SceneObject> sceneObjects;
 int selectedObjectIndex = -1; 
 char sceneFilenameBuffer[128] = "scene.txt";
 
-glm::vec3 getRainbowColor(float offset) {
-    float time = (float)glfwGetTime();
-    float r = sin(time + offset) * 0.5f + 0.5f;
-    float g = sin(time + offset + 2.0f) * 0.5f + 0.5f;
-    float b = sin(time + offset + 4.0f) * 0.5f + 0.5f;
-    return glm::vec3(r, g, b);
+// --- FILE DIALOG IMPLEMENTATION ---
+std::string OpenFileDialog() {
+#ifdef _WIN32
+    OPENFILENAMEA ofn;
+    char szFile[260] = { 0 };
+    ZeroMemory(&ofn, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = NULL;
+    ofn.lpstrFile = szFile;
+    ofn.nMaxFile = sizeof(szFile);
+    ofn.lpstrFilter = "All Files\0*.*\0Object Files\0*.obj;*.fbx;*.gltf\0Texture Files\0*.png;*.jpg;*.tga\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFileTitle = NULL;
+    ofn.nMaxFileTitle = 0;
+    ofn.lpstrInitialDir = NULL;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameA(&ofn) == TRUE) return std::string(ofn.lpstrFile);
+#elif __linux__
+    char buffer[1024];
+    std::string result = "";
+    FILE* pipe = popen("zenity --file-selection --title=\"Select File\"", "r");
+    if (!pipe) return "";
+    if (fgets(buffer, sizeof(buffer), pipe) != nullptr) result = buffer;
+    pclose(pipe);
+    if (!result.empty() && result.back() == '\n') result.pop_back();
+    return result;
+#endif
+    return "";
 }
 
-// Ray-AABB Intersection Helper
+glm::vec3 getRainbowColor(float offset) {
+    float time = (float)glfwGetTime();
+    return glm::vec3(sin(time + offset) * 0.5f + 0.5f,
+                     sin(time + offset + 2.0f) * 0.5f + 0.5f,
+                     sin(time + offset + 4.0f) * 0.5f + 0.5f);
+}
+
+// Precise Möller–Trumbore Ray-Triangle Intersection
+bool rayTriangleIntersection(glm::vec3 rayOrigin, glm::vec3 rayDir, 
+                             glm::vec3 v0, glm::vec3 v1, glm::vec3 v2, 
+                             float& t) 
+{
+    const float EPSILON = 0.0000001f;
+    glm::vec3 edge1, edge2, h, s, q;
+    float a, f, u, v;
+
+    edge1 = v1 - v0;
+    edge2 = v2 - v0;
+    h = glm::cross(rayDir, edge2);
+    a = glm::dot(edge1, h);
+    if (a > -EPSILON && a < EPSILON) return false;
+
+    f = 1.0f / a;
+    s = rayOrigin - v0;
+    u = f * glm::dot(s, h);
+    if (u < 0.0f || u > 1.0f) return false;
+
+    q = glm::cross(s, edge1);
+    v = f * glm::dot(rayDir, q);
+    if (v < 0.0f || u + v > 1.0f) return false;
+
+    float t_val = f * glm::dot(edge2, q);
+    if (t_val > EPSILON) {
+        t = t_val;
+        return true;
+    }
+    return false;
+}
+
 bool rayBoxIntersection(glm::vec3 rayOrigin, glm::vec3 rayDir, glm::vec3 boxMin, glm::vec3 boxMax, float& t) {
     glm::vec3 invDir = 1.0f / rayDir;
     glm::vec3 tMin = (boxMin - rayOrigin) * invDir;
@@ -152,12 +255,17 @@ int main()
     return -1;
   }
 
+  // ENABLE STENCIL TEST FOR OUTLINE
   glEnable(GL_DEPTH_TEST);
+  glEnable(GL_STENCIL_TEST);
+  glEnable(GL_CULL_FACE);
+  glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
 
-  // Init Resources
   initGizmo();
   initGrid();
+  initSkybox(); // [NEW] Init Skybox
   initDefaultTexture();
+  initShadowMap();
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
@@ -167,24 +275,14 @@ int main()
 
   try {
     myCustomShader.loadShader("shaders/shaderStart.vert", "shaders/shaderStart.frag");
+    shadowMapShader.loadShader("shaders/shadowMap.vert", "shaders/shadowMap.frag");
+    skyboxShader.loadShader("shaders/skybox.vert", "shaders/skybox.frag"); // [NEW]
     getModel("objects/nanosuit/nanosuit.obj");
     getModel("objects/cube/cube.obj");
-  } catch (...) {
-    std::cout << "Failed to load resources." << std::endl;
-  }
+  } catch (...) {}
 
-  // Initial Scene
-  SceneObject startObj;
-  startObj.name = "Nanosuit_1";
-  startObj.modelPath = "objects/nanosuit/nanosuit.obj";
-  startObj.model = getModel(startObj.modelPath);
-  startObj.position = glm::vec3(0.0f, 0.0f, 0.0f);
-  startObj.rotation = glm::vec3(0.0f);
-  startObj.scale = glm::vec3(1.0f);
-  sceneObjects.push_back(startObj);
-  selectedObjectIndex = 0;
+  selectedObjectIndex = -1;
 
-  // --- Main Loop ---
   while (!glfwWindowShouldClose(window))
   {
     float currentFrame = (float)glfwGetTime();
@@ -193,7 +291,14 @@ int main()
 
     processInput(window);
     
-    if (sunRainbow) globalLightColor = getRainbowColor(0.0f);
+    // Day/Night Logic
+    if (enableDayNightCycle) {
+        timeOfDay += deltaTime * timeSpeed;
+        if (timeOfDay > 24.0f) timeOfDay -= 24.0f;
+    }
+    updateDayNightCycle(); // [NEW] Updates lighting and fog based on time
+
+    if (sunRainbow && !enableDayNightCycle) globalLightColor = getRainbowColor(0.0f);
     if (lampRainbow) pointLightColor = getRainbowColor(2.0f);
 
     if (enableAnimation) {
@@ -201,22 +306,46 @@ int main()
         myCamera.rotate(pitch, yaw);
     }
 
+    // --- 1. SHADOW PASS ---
+    // Update light matrix to follow sun
+    glm::mat4 lightProjection = glm::ortho(-20.0f, 20.0f, -20.0f, 20.0f, 1.0f, 50.0f);
+    glm::mat4 lightView = glm::lookAt(globalLightDir * 5.0f, glm::vec3(0.0f), glm::vec3(0.0, 1.0, 0.0));
+    glm::mat4 lightSpaceMatrix = lightProjection * lightView;
+
+    shadowMapShader.useShaderProgram();
+    glUniformMatrix4fv(glGetUniformLocation(shadowMapShader.shaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+
+    glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glCullFace(GL_FRONT); 
+    drawSceneObjects(shadowMapShader, true);
+    glCullFace(GL_BACK);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // --- 2. RENDER PASS ---
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    glViewport(0, 0, width, height);
+    
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
-    glm::vec3 fogColor = glm::vec3(0.1f, 0.1f, 0.1f);
+    // Clear background to current Fog Color (which matches sky)
     glClearColor(fogColor.r, fogColor.g, fogColor.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
     myCustomShader.useShaderProgram();
 
     glm::mat4 view = myCamera.getViewMatrix();
-    glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
+    glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)width / (float)height, 0.1f, 100.0f);
 
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+    glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
 
+    // Lighting Uniforms
     glm::vec3 lightDirView = glm::vec3(view * glm::vec4(globalLightDir, 0.0f));
     glUniform3fv(glGetUniformLocation(myCustomShader.shaderProgram, "lightDir"), 1, glm::value_ptr(lightDirView));
     glUniform3fv(glGetUniformLocation(myCustomShader.shaderProgram, "lightColor"), 1, glm::value_ptr(globalLightColor));
@@ -236,167 +365,116 @@ int main()
     glUniform3fv(glGetUniformLocation(myCustomShader.shaderProgram, "fogColor"), 1, glm::value_ptr(fogColor));
     glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "useTexture"), useTexture);
 
-    // Draw Grid
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, depthMap);
+    glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "shadowMap"), 1);
+
     if (showGrid) drawGrid(view, projection);
     
-    // Draw Objects
-    glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, defaultTextureId);
-    glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "diffuseTexture"), 0);
+    drawSceneObjects(myCustomShader, false);
 
-    for (int i = 0; i < sceneObjects.size(); i++)
-    {
-      SceneObject& obj = sceneObjects[i];
+    // Draw Skybox Last (optimization)
+    drawSkybox(view, projection);
 
-      if (obj.isSpinning) {
-          obj.rotation.y += 90.0f * deltaTime;
-      }
-
-      glm::mat4 model = glm::mat4(1.0f);
-      model = glm::translate(model, obj.position);
-      model = glm::rotate(model, glm::radians(obj.rotation.x), glm::vec3(1, 0, 0));
-      model = glm::rotate(model, glm::radians(obj.rotation.y), glm::vec3(0, 1, 0));
-      model = glm::rotate(model, glm::radians(obj.rotation.z), glm::vec3(0, 0, 1));
-      model = glm::scale(model, obj.scale);
-
-      glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-      glm::mat3 normalMatrix = glm::mat3(glm::inverseTranspose(view * model));
-      glUniformMatrix3fv(glGetUniformLocation(myCustomShader.shaderProgram, "normalMatrix"), 1, GL_FALSE, glm::value_ptr(normalMatrix));
-
-      if (useTexture) {
-         glActiveTexture(GL_TEXTURE0);
-         glBindTexture(GL_TEXTURE_2D, defaultTextureId);
-      }
-
-      // 1. Draw Object Normally
-      glUniform1f(glGetUniformLocation(myCustomShader.shaderProgram, "outlineThickness"), 0.0f);
-      if (obj.model) obj.model->Draw(myCustomShader);
-
-      // 2. Draw Selection Outline
-      if (i == selectedObjectIndex) {
-          glCullFace(GL_FRONT);
-          glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 1);
-          glUniform3f(glGetUniformLocation(myCustomShader.shaderProgram, "unifiedColor"), 1.0f, 0.6f, 0.0f); 
-          // UPDATED: Much thinner border
-          glUniform1f(glGetUniformLocation(myCustomShader.shaderProgram, "outlineThickness"), 0.015f); 
-          
-          if (obj.model) obj.model->Draw(myCustomShader);
-
-          // Reset State
-          glCullFace(GL_BACK);
-          glUniform1f(glGetUniformLocation(myCustomShader.shaderProgram, "outlineThickness"), 0.0f);
-          glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 0);
-      }
-
-      // Draw Gizmo on selection
-      if (showInterface && selectedObjectIndex == i) {
-          drawGizmo(view, projection, model);
-      }
+    if (showInterface && selectedObjectIndex != -1 && selectedObjectIndex < sceneObjects.size()) {
+        SceneObject& obj = sceneObjects[selectedObjectIndex];
+        glm::mat4 model = glm::mat4(1.0f);
+        model = glm::translate(model, obj.position);
+        model = glm::rotate(model, glm::radians(obj.rotation.x), glm::vec3(1, 0, 0));
+        model = glm::rotate(model, glm::radians(obj.rotation.y), glm::vec3(0, 1, 0));
+        model = glm::rotate(model, glm::radians(obj.rotation.z), glm::vec3(0, 0, 1));
+        model = glm::scale(model, obj.scale);
+        drawGizmo(view, projection, model);
     }
 
     if (showInterface)
     {
-      // --- SHORTCUT HELP DIALOG ---
       if (showShortcutHelp) {
           ImGui::SetNextWindowPos(ImVec2(0, 0));
           ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
           ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0.85f));
           ImGui::Begin("HelpOverlay", &showShortcutHelp, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
-          
-          // UPDATED: Removed SetWindowFontScale for sharp text
           ImGui::TextColored(ImVec4(1,1,0,1), "KEYBOARD SHORTCUTS");
           ImGui::Separator();
-          
-          ImGui::Text("General:");
-          ImGui::BulletText("TAB          : Toggle Edit Mode (Mouse Cursor)");
-          ImGui::BulletText("ESC          : Cancel / Exit");
-          ImGui::BulletText("CTRL+SHIFT+? : Toggle This Help");
-          
-          ImGui::Text("\nMovement (Flight Mode):");
-          ImGui::BulletText("W / A / S / D : Move Forward/Left/Back/Right");
-          ImGui::BulletText("SPACE         : Move Up");
-          ImGui::BulletText("L-SHIFT       : Move Down");
-          ImGui::BulletText("CTRL (Hold)   : Move Slowly");
-          
-          ImGui::Text("\nEditing (When Object Selected):");
-          ImGui::BulletText("G             : Grab / Move");
-          ImGui::BulletText("R             : Rotate (Y-Axis)");
-          ImGui::BulletText("S             : Scale");
-          ImGui::BulletText("L-CLICK       : Select Object / Confirm Transform");
-          ImGui::BulletText("R-CLICK       : Context Menu");
-          
+          ImGui::Text("General:\nTAB: Toggle Edit Mode\nESC: Cancel/Exit");
+          ImGui::Text("Movement:\nW/A/S/D, SPACE, SHIFT");
+          ImGui::Text("Edit:\nG: Move, R: Rotate, S: Scale");
           ImGui::End();
           ImGui::PopStyleColor();
       }
 
-      // --- INTERFACE GROUP 1: SCENE SETTINGS ---
-      ImGui::Begin("Global Settings");
-      if (currentMode != MODE_NONE) ImGui::TextColored(ImVec4(1,1,0,1), "TRANSFORMING... (L-Click to Apply)");
-      
-      if (ImGui::CollapsingHeader("Rendering")) {
-          const char* modes[] = {"Solid", "Wireframe", "Points"};
-          if (ImGui::Combo("Render Mode", &renderMode, modes, IM_ARRAYSIZE(modes))) updateRenderMode();
-          ImGui::Checkbox("Enable Fog", &enableFog);
-          ImGui::Checkbox("Enable Textures", &useTexture);
-          ImGui::Checkbox("Show Grid", &showGrid);
-          ImGui::Checkbox("Animation Mode", &enableAnimation);
-      }
-      if (ImGui::CollapsingHeader("Scene File")) {
-          ImGui::InputText("Filename", sceneFilenameBuffer, IM_ARRAYSIZE(sceneFilenameBuffer));
-          if (ImGui::Button("Save Scene")) saveScene(sceneFilenameBuffer);
-          ImGui::SameLine();
-          if (ImGui::Button("Load Scene")) loadScene(sceneFilenameBuffer);
-      }
-      if (ImGui::CollapsingHeader("Lighting")) {
-          ImGui::Text("Sun");
-          ImGui::Checkbox("Rainbow Sun", &sunRainbow);
-          ImGui::DragFloat3("Sun Dir", glm::value_ptr(globalLightDir), 0.1f);
-          ImGui::ColorEdit3("Sun Color", glm::value_ptr(globalLightColor));
-          ImGui::Separator();
-          ImGui::Text("Lamp");
-          ImGui::Checkbox("Rainbow Lamp", &lampRainbow);
-          ImGui::DragFloat3("Lamp Pos", glm::value_ptr(pointLightPos), 0.1f);
-          ImGui::ColorEdit3("Lamp Color", glm::value_ptr(pointLightColor));
-          ImGui::Separator();
-          ImGui::Text("Flashlight (F)");
-          ImGui::Checkbox("Enable", &enableSpotLight);
-          ImGui::ColorEdit3("Spot Color", glm::value_ptr(spotLightColor));
-      }
-      ImGui::End();
-
-      // --- INTERFACE GROUP 2: SCENE OBJECTS ---
       ImGui::Begin("Scene Objects");
-      ImGui::Text("Spawner");
-      if (ImGui::Button("Add Nanosuit")) {
-        SceneObject newObj; newObj.name = "Suit_" + std::to_string(sceneObjects.size());
-        newObj.modelPath = "objects/nanosuit/nanosuit.obj";
-        newObj.model = getModel(newObj.modelPath);
-        newObj.position = myCamera.getPosition() + (myCamera.getFrontDirection() * 3.0f);
-        newObj.rotation = glm::vec3(0.0f); newObj.scale = glm::vec3(1.0f);
-        sceneObjects.push_back(newObj); selectedObjectIndex = sceneObjects.size() - 1;
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Add Cube")) {
-          SceneObject newObj; newObj.name = "Cube_" + std::to_string(sceneObjects.size());
-          newObj.modelPath = "objects/cube/cube.obj";
-          newObj.model = getModel(newObj.modelPath);
-          newObj.position = myCamera.getPosition() + (myCamera.getFrontDirection() * 3.0f);
-          newObj.rotation = glm::vec3(0.0f); newObj.scale = glm::vec3(1.0f);
-          sceneObjects.push_back(newObj); selectedObjectIndex = sceneObjects.size() - 1;
-      }
-      ImGui::Separator();
       
-      ImGui::Text("List");
+      if (ImGui::CollapsingHeader("Import / Spawner", ImGuiTreeNodeFlags_DefaultOpen)) {
+          ImGui::Text("Add New Object");
+          
+          ImGui::InputText("Model Path", importModelPath, 256);
+          ImGui::SameLine();
+          if (ImGui::Button("...##Model")) {
+              std::string path = OpenFileDialog();
+              if (!path.empty()) strncpy(importModelPath, path.c_str(), 256);
+          }
+          
+          ImGui::RadioButton("Default Material", &importMode, 0); ImGui::SameLine();
+          ImGui::RadioButton("Solid Color", &importMode, 1); ImGui::SameLine();
+          ImGui::RadioButton("Custom Texture", &importMode, 2);
+
+          if (importMode == 1) {
+              ImGui::ColorEdit3("Color", importSolidColor);
+          } else if (importMode == 2) {
+              ImGui::InputText("Texture Path", importTexPath, 256);
+              ImGui::SameLine();
+              if (ImGui::Button("...##Tex")) {
+                  std::string path = OpenFileDialog();
+                  if (!path.empty()) strncpy(importTexPath, path.c_str(), 256);
+              }
+          }
+
+          if (ImGui::Button("Spawn Object", ImVec2(-1, 0))) {
+              SceneObject newObj;
+              newObj.name = "Object_" + std::to_string(sceneObjects.size());
+              newObj.modelPath = importModelPath;
+              try {
+                  newObj.model = getModel(newObj.modelPath);
+                  newObj.position = myCamera.getPosition() + (myCamera.getFrontDirection() * 3.0f);
+                  newObj.rotation = glm::vec3(0.0f);
+                  newObj.scale = glm::vec3(1.0f);
+                  
+                  if (importMode == 1) {
+                      newObj.isSolidColor = true;
+                      newObj.solidColor = glm::make_vec3(importSolidColor);
+                      newObj.useCustomTexture = false;
+                  } else if (importMode == 2) {
+                      newObj.customTextureID = loadTextureFromDisk(importTexPath);
+                      if (newObj.customTextureID != 0) newObj.useCustomTexture = true;
+                  }
+
+                  sceneObjects.push_back(newObj);
+                  selectedObjectIndex = sceneObjects.size() - 1;
+              } catch (...) {
+                  std::cout << "Error loading model: " << importModelPath << std::endl;
+              }
+          }
+          ImGui::Separator();
+          if (ImGui::Button("Quick Cube")) { strcpy(importModelPath, "objects/cube/cube.obj"); importMode = 0; }
+          ImGui::SameLine();
+          if (ImGui::Button("Quick Nanosuit")) { strcpy(importModelPath, "objects/nanosuit/nanosuit.obj"); importMode = 0; }
+      }
+
+      ImGui::Separator();
+      ImGui::Text("Scene List");
+      ImGui::BeginChild("List", ImVec2(0, 200), true);
       for (int i = 0; i < sceneObjects.size(); i++) {
-          if (ImGui::Selectable(sceneObjects[i].name.c_str(), selectedObjectIndex == i)) {
+          std::string label = sceneObjects[i].name + "##" + std::to_string(i);
+          if (ImGui::Selectable(label.c_str(), selectedObjectIndex == i)) {
               selectedObjectIndex = i;
           }
       }
+      ImGui::EndChild();
 
-      ImGui::Separator();
       if (selectedObjectIndex >= 0 && selectedObjectIndex < sceneObjects.size()) {
-        ImGui::Text("Selected Properties");
+        ImGui::Separator();
+        ImGui::Text("Properties: %s", sceneObjects[selectedObjectIndex].name.c_str());
         SceneObject& currentObj = sceneObjects[selectedObjectIndex];
         ImGui::DragFloat3("Pos", glm::value_ptr(currentObj.position), 0.1f);
         ImGui::DragFloat3("Rot", glm::value_ptr(currentObj.rotation), 1.0f);
@@ -405,28 +483,59 @@ int main()
       }
       ImGui::End();
 
-      // --- RIGHT CLICK CONTEXT MENU ---
+      ImGui::Begin("Global Settings");
+      if (currentMode != MODE_NONE) ImGui::TextColored(ImVec4(1,1,0,1), "TRANSFORMING... (L-Click to Apply)");
+      
+      if (ImGui::CollapsingHeader("Rendering")) {
+          const char* modes[] = {"Solid", "Wireframe", "Points"};
+          if (ImGui::Combo("Render Mode", &renderMode, modes, IM_ARRAYSIZE(modes))) updateRenderMode();
+          ImGui::Checkbox("Show World Grid", &showGrid);
+          ImGui::Checkbox("Enable Fog", &enableFog);
+          ImGui::Checkbox("Enable Textures", &useTexture);
+          ImGui::Checkbox("Animation Mode", &enableAnimation);
+      }
+      if (ImGui::CollapsingHeader("Scene File")) {
+          ImGui::InputText("Filename", sceneFilenameBuffer, IM_ARRAYSIZE(sceneFilenameBuffer));
+          if (ImGui::Button("Save Scene")) saveScene(sceneFilenameBuffer);
+          ImGui::SameLine();
+          if (ImGui::Button("Load Scene")) loadScene(sceneFilenameBuffer);
+      }
+      if (ImGui::CollapsingHeader("Lighting & Time", ImGuiTreeNodeFlags_DefaultOpen)) {
+          ImGui::Text("Time of Day");
+          ImGui::Checkbox("Day/Night Cycle", &enableDayNightCycle);
+          ImGui::SliderFloat("Time (Hr)", &timeOfDay, 0.0f, 24.0f);
+          ImGui::SliderFloat("Speed", &timeSpeed, 0.0f, 10.0f);
+          
+          ImGui::Separator();
+          ImGui::Text("Directional Light (Sun)");
+          ImGui::DragFloat3("Sun Dir", glm::value_ptr(globalLightDir), 0.1f);
+          ImGui::ColorEdit3("Sun Color", glm::value_ptr(globalLightColor));
+          
+          ImGui::Separator();
+          ImGui::Text("Point Light (Lamp)");
+          ImGui::Checkbox("Rainbow Lamp", &lampRainbow);
+          ImGui::DragFloat3("Lamp Pos", glm::value_ptr(pointLightPos), 0.1f);
+          ImGui::ColorEdit3("Lamp Color", glm::value_ptr(pointLightColor));
+      }
+      ImGui::End();
+
       if (showObjContextMenu) {
           ImGui::OpenPopup("ObjectContextMenu");
-          showObjContextMenu = false;
+          showObjContextMenu = false; 
       }
-
       if (ImGui::BeginPopup("ObjectContextMenu")) {
           if (selectedObjectIndex >= 0) {
-              ImGui::Text("Action: %s", sceneObjects[selectedObjectIndex].name.c_str());
+              SceneObject& obj = sceneObjects[selectedObjectIndex];
+              ImGui::Text("Action: %s", obj.name.c_str());
               ImGui::Separator();
-              if (ImGui::MenuItem("Reset Rotation")) {
-                  sceneObjects[selectedObjectIndex].rotation = glm::vec3(0.0f);
-              }
-              if (ImGui::MenuItem("Reset Scale")) {
-                  sceneObjects[selectedObjectIndex].scale = glm::vec3(1.0f);
-              }
+              if (ImGui::MenuItem("Reset Position")) obj.position = glm::vec3(0.0f);
+              if (ImGui::MenuItem("Reset Rotation")) obj.rotation = glm::vec3(0.0f);
+              if (ImGui::MenuItem("Reset Scale")) obj.scale = glm::vec3(1.0f);
+              ImGui::Separator();
               if (ImGui::MenuItem("Delete Object")) {
                   sceneObjects.erase(sceneObjects.begin() + selectedObjectIndex);
                   selectedObjectIndex = -1;
               }
-          } else {
-              ImGui::Text("No selection");
           }
           ImGui::EndPopup();
       }
@@ -446,74 +555,279 @@ int main()
   return 0;
 }
 
-// --- UTILITIES ---
+// --- FUNCTIONS ---
+
+// Update lighting and fog based on time of day
+void updateDayNightCycle() {
+    // Convert 0-24h to angle (0 at Noon, 180 at Midnight, 360 at Noon)
+    // Actually, let's map: 
+    // 6 AM = Sunrise (0 deg), 12 PM = Noon (90 deg), 6 PM = Sunset (180 deg), 12 AM = Midnight (270 deg)
+    // 0h = -90 deg
+    float angle = (timeOfDay - 6.0f) * 15.0f; // 15 degrees per hour
+    float rad = glm::radians(angle);
+    
+    // Sun rotates around Z axis for East-West movement
+    globalLightDir = glm::normalize(glm::vec3(sin(rad), sin(rad), cos(rad))); 
+    // Simplified: Rotate in XY plane? No, East is usually +X or +Z.
+    // Let's just make it rotate over the scene.
+    // 0 deg (6am) -> low X
+    // 90 deg (12pm) -> high Y
+    // 180 deg (6pm) -> low X
+    // 270 deg (12am) -> low Y
+    globalLightDir = glm::normalize(glm::vec3(0.2f, sin(rad), cos(rad))); 
+
+    float sunHeight = sin(rad); // -1 to 1
+
+    if (sunHeight > 0.1) {
+        // Day
+        globalLightColor = glm::vec3(1.0f, 0.95f, 0.9f); // Warm sun
+        fogColor = glm::mix(glm::vec3(0.7f, 0.8f, 1.0f), glm::vec3(0.2f, 0.6f, 1.0f), sunHeight);
+    } else if (sunHeight > -0.2) {
+        // Sunset/Sunrise
+        float t = (sunHeight + 0.2f) / 0.3f;
+        globalLightColor = glm::mix(glm::vec3(1.0f, 0.4f, 0.2f), glm::vec3(1.0f, 0.95f, 0.9f), t);
+        fogColor = glm::mix(glm::vec3(0.8f, 0.3f, 0.1f), glm::vec3(0.7f, 0.8f, 1.0f), t);
+    } else {
+        // Night
+        globalLightColor = glm::vec3(0.05f, 0.05f, 0.15f); // Moonlight
+        fogColor = glm::vec3(0.0f, 0.0f, 0.05f);
+    }
+}
+
+void initSkybox() {
+    float skyboxVertices[] = {
+        // positions          
+        -1.0f,  1.0f, -1.0f,
+        -1.0f, -1.0f, -1.0f,
+         1.0f, -1.0f, -1.0f,
+         1.0f, -1.0f, -1.0f,
+         1.0f,  1.0f, -1.0f,
+        -1.0f,  1.0f, -1.0f,
+
+        -1.0f, -1.0f,  1.0f,
+        -1.0f, -1.0f, -1.0f,
+        -1.0f,  1.0f, -1.0f,
+        -1.0f,  1.0f, -1.0f,
+        -1.0f,  1.0f,  1.0f,
+        -1.0f, -1.0f,  1.0f,
+
+         1.0f, -1.0f, -1.0f,
+         1.0f, -1.0f,  1.0f,
+         1.0f,  1.0f,  1.0f,
+         1.0f,  1.0f,  1.0f,
+         1.0f,  1.0f, -1.0f,
+         1.0f, -1.0f, -1.0f,
+
+        -1.0f, -1.0f,  1.0f,
+        -1.0f,  1.0f,  1.0f,
+         1.0f,  1.0f,  1.0f,
+         1.0f,  1.0f,  1.0f,
+         1.0f, -1.0f,  1.0f,
+        -1.0f, -1.0f,  1.0f,
+
+        -1.0f,  1.0f, -1.0f,
+         1.0f,  1.0f, -1.0f,
+         1.0f,  1.0f,  1.0f,
+         1.0f,  1.0f,  1.0f,
+        -1.0f,  1.0f,  1.0f,
+        -1.0f,  1.0f, -1.0f,
+
+        -1.0f, -1.0f, -1.0f,
+        -1.0f, -1.0f,  1.0f,
+         1.0f, -1.0f, -1.0f,
+         1.0f, -1.0f, -1.0f,
+        -1.0f, -1.0f,  1.0f,
+         1.0f, -1.0f,  1.0f
+    };
+
+    glGenVertexArrays(1, &skyboxVAO);
+    glGenBuffers(1, &skyboxVBO);
+    glBindVertexArray(skyboxVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, skyboxVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(skyboxVertices), &skyboxVertices, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+}
+
+void drawSkybox(glm::mat4 view, glm::mat4 projection) {
+    glDepthFunc(GL_LEQUAL);  // Change depth function so depth test passes when values are equal to depth buffer's content
+    skyboxShader.useShaderProgram();
+    
+    // Remove translation from view matrix (skybox shouldn't move with camera)
+    glm::mat4 viewNoTrans = glm::mat4(glm::mat3(view));
+    glUniformMatrix4fv(glGetUniformLocation(skyboxShader.shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewNoTrans));
+    glUniformMatrix4fv(glGetUniformLocation(skyboxShader.shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+    
+    // Pass Sun and Time
+    glUniform3fv(glGetUniformLocation(skyboxShader.shaderProgram, "sunDir"), 1, glm::value_ptr(globalLightDir));
+    glUniform1f(glGetUniformLocation(skyboxShader.shaderProgram, "timeOfDay"), timeOfDay);
+
+    glBindVertexArray(skyboxVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 36);
+    glBindVertexArray(0);
+    glDepthFunc(GL_LESS); // Set depth function back to default
+}
+
+void drawSceneObjects(gps::Shader& shader, bool isShadowPass) {
+    glStencilMask(0x00);
+    for (int i = 0; i < sceneObjects.size(); i++)
+    {
+      SceneObject& obj = sceneObjects[i];
+      if (obj.isSpinning) obj.rotation.y += 90.0f * deltaTime;
+      glm::mat4 model = glm::mat4(1.0f);
+      model = glm::translate(model, obj.position);
+      model = glm::rotate(model, glm::radians(obj.rotation.x), glm::vec3(1, 0, 0));
+      model = glm::rotate(model, glm::radians(obj.rotation.y), glm::vec3(0, 1, 0));
+      model = glm::rotate(model, glm::radians(obj.rotation.z), glm::vec3(0, 0, 1));
+      model = glm::scale(model, obj.scale);
+
+      glUniformMatrix4fv(glGetUniformLocation(shader.shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+
+      if (!isShadowPass) {
+          glm::mat3 normalMatrix = glm::mat3(glm::inverseTranspose(myCamera.getViewMatrix() * model));
+          glUniformMatrix3fv(glGetUniformLocation(shader.shaderProgram, "normalMatrix"), 1, GL_FALSE, glm::value_ptr(normalMatrix));
+          glUniform1i(glGetUniformLocation(shader.shaderProgram, "isUnlit"), 0);
+          glUniform3fv(glGetUniformLocation(shader.shaderProgram, "objectColor"), 1, glm::value_ptr(glm::vec3(1.0f))); 
+          glActiveTexture(GL_TEXTURE0);
+          if (obj.isSolidColor) {
+              glBindTexture(GL_TEXTURE_2D, defaultTextureId);
+              glUniform3fv(glGetUniformLocation(shader.shaderProgram, "objectColor"), 1, glm::value_ptr(obj.solidColor));
+          } else if (obj.useCustomTexture) {
+              glBindTexture(GL_TEXTURE_2D, obj.customTextureID);
+          } else {
+              glBindTexture(GL_TEXTURE_2D, defaultTextureId);
+          }
+      }
+      if (!isShadowPass && i == selectedObjectIndex) {
+          glStencilFunc(GL_ALWAYS, 1, 0xFF);
+          glStencilMask(0xFF);
+      } else {
+          glStencilMask(0x00);
+      }
+      glUniform1f(glGetUniformLocation(shader.shaderProgram, "outlineThickness"), 0.0f);
+      if (obj.model) obj.model->Draw(shader);
+    }
+    if (!isShadowPass && selectedObjectIndex != -1 && selectedObjectIndex < sceneObjects.size()) {
+        SceneObject& obj = sceneObjects[selectedObjectIndex];
+        glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
+        glStencilMask(0x00); 
+        glDisable(GL_DEPTH_TEST);
+        glm::mat4 model = glm::mat4(1.0f);
+        model = glm::translate(model, obj.position);
+        model = glm::rotate(model, glm::radians(obj.rotation.x), glm::vec3(1, 0, 0));
+        model = glm::rotate(model, glm::radians(obj.rotation.y), glm::vec3(0, 1, 0));
+        model = glm::rotate(model, glm::radians(obj.rotation.z), glm::vec3(0, 0, 1));
+        model = glm::scale(model, obj.scale * 1.02f); 
+        glUniformMatrix4fv(glGetUniformLocation(shader.shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
+        glUniform1i(glGetUniformLocation(shader.shaderProgram, "isUnlit"), 1);
+        glUniform3f(glGetUniformLocation(shader.shaderProgram, "unifiedColor"), 1.0f, 0.6f, 0.0f); 
+        if (obj.model) obj.model->Draw(shader);
+        glStencilMask(0xFF);
+        glStencilFunc(GL_ALWAYS, 0, 0xFF);
+        glEnable(GL_DEPTH_TEST);
+        glUniform1i(glGetUniformLocation(shader.shaderProgram, "isUnlit"), 0);
+    }
+}
 
 void selectObjectByRay(GLFWwindow* window, float mouseX, float mouseY) {
     int width, height;
-    glfwGetWindowSize(window, &width, &height);
-
-    // 1. Ray in World Space
+    glfwGetFramebufferSize(window, &width, &height); 
     float x = (2.0f * mouseX) / width - 1.0f;
     float y = 1.0f - (2.0f * mouseY) / height;
     glm::vec4 ray_clip = glm::vec4(x, y, -1.0, 1.0);
     glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)width / (float)height, 0.1f, 100.0f);
     glm::vec4 ray_eye = glm::inverse(projection) * ray_clip;
     ray_eye = glm::vec4(ray_eye.x, ray_eye.y, -1.0, 0.0);
-    glm::mat4 view = myCamera.getViewMatrix();
-    glm::vec3 ray_wor = glm::vec3(glm::inverse(view) * ray_eye);
+    glm::vec3 ray_wor = glm::vec3(glm::inverse(myCamera.getViewMatrix()) * ray_eye);
     ray_wor = glm::normalize(ray_wor);
     glm::vec3 ray_origin_world = myCamera.getPosition();
-
-    float closestDist = 9999.0f;
+    float closestDist = std::numeric_limits<float>::max();
     int hitIndex = -1;
-
     for (int i = 0; i < sceneObjects.size(); i++) {
-        // Construct Model Matrix
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::translate(model, sceneObjects[i].position);
         model = glm::rotate(model, glm::radians(sceneObjects[i].rotation.x), glm::vec3(1, 0, 0));
         model = glm::rotate(model, glm::radians(sceneObjects[i].rotation.y), glm::vec3(0, 1, 0));
         model = glm::rotate(model, glm::radians(sceneObjects[i].rotation.z), glm::vec3(0, 0, 1));
         model = glm::scale(model, sceneObjects[i].scale);
-
-        // Transform Ray to Model Space (Inverse Model Matrix)
         glm::mat4 invModel = glm::inverse(model);
         glm::vec3 ray_origin_model = glm::vec3(invModel * glm::vec4(ray_origin_world, 1.0f));
         glm::vec3 ray_dir_model = glm::normalize(glm::vec3(invModel * glm::vec4(ray_wor, 0.0f)));
-
-        // Define Box in Model Space (Unit Cube)
-        // Adjust these if models are not centered or sized 1x1x1
-        // Most objs (cube, nanosuit) fit roughly in -1 to 1 or 0 to 2
-        glm::vec3 boxMin(-1.0f, -1.0f, -1.0f); 
-        glm::vec3 boxMax(1.0f, 2.0f, 1.0f); // Taller Y for Nanosuit
-
-        float t = 0.0f;
-        if (rayBoxIntersection(ray_origin_model, ray_dir_model, boxMin, boxMax, t)) {
-            // Need actual world distance for sorting
-            // Approx world dist: distance from camera to object position
-            float distToObj = glm::length(sceneObjects[i].position - ray_origin_world);
-            
-            if (distToObj < closestDist) {
-                closestDist = distToObj;
-                hitIndex = i;
-            }
+        glm::vec3 boxMin(-1.0f), boxMax(1.0f); 
+        float tBox;
+        if (!rayBoxIntersection(ray_origin_model, ray_dir_model, boxMin, boxMax, tBox)) continue;
+        const std::vector<gps::Mesh>& meshes = sceneObjects[i].model->getMeshes();
+        for (const auto& mesh : meshes) {
+             for (size_t j = 0; j < mesh.indices.size(); j += 3) {
+                 glm::vec3 v0 = mesh.vertices[mesh.indices[j]].Position;
+                 glm::vec3 v1 = mesh.vertices[mesh.indices[j+1]].Position;
+                 glm::vec3 v2 = mesh.vertices[mesh.indices[j+2]].Position;
+                 v0 = glm::vec3(model * glm::vec4(v0, 1.0f));
+                 v1 = glm::vec3(model * glm::vec4(v1, 1.0f));
+                 v2 = glm::vec3(model * glm::vec4(v2, 1.0f));
+                 float t = 0.0f;
+                 if (rayTriangleIntersection(ray_origin_world, ray_wor, v0, v1, v2, t)) {
+                     if (t < closestDist) {
+                         closestDist = t;
+                         hitIndex = i;
+                     }
+                 }
+             }
         }
     }
+    selectedObjectIndex = hitIndex;
+}
 
-    if (hitIndex != -1) {
-        selectedObjectIndex = hitIndex;
+GLuint loadTextureFromDisk(const char* path) {
+    unsigned int textureID;
+    glGenTextures(1, &textureID);
+    int width, height, nrComponents;
+    unsigned char *data = stbi_load(path, &width, &height, &nrComponents, 0);
+    if (data) {
+        GLenum format;
+        if (nrComponents == 1) format = GL_RED;
+        else if (nrComponents == 3) format = GL_RGB;
+        else if (nrComponents == 4) format = GL_RGBA;
+        glBindTexture(GL_TEXTURE_2D, textureID);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        stbi_image_free(data);
+        return textureID;
     } else {
-        selectedObjectIndex = -1; 
+        std::cout << "Texture failed to load at path: " << path << std::endl;
+        stbi_image_free(data);
+        return 0;
     }
+}
+
+void initShadowMap() {
+    glGenFramebuffers(1, &depthMapFBO);
+    glGenTextures(1, &depthMap);
+    glBindTexture(GL_TEXTURE_2D, depthMap);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, SHADOW_WIDTH, SHADOW_HEIGHT, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     if (ImGui::GetIO().WantCaptureMouse) return;
-
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
         if (showInterface) {
             if (currentMode != MODE_NONE) {
-                currentMode = MODE_NONE; // Confirm
+                currentMode = MODE_NONE; 
             } else {
                 double xpos, ypos;
                 glfwGetCursorPos(window, &xpos, &ypos);
@@ -581,7 +895,7 @@ void initDefaultTexture() {
 
 void initGrid() {
     std::vector<float> gridVertices;
-    int size = 20; 
+    int size = 100; // [FIXED] Increased Grid Size to 100
     for(int i = -size; i <= size; i++) {
         gridVertices.push_back((float)-size); gridVertices.push_back(0.0f); gridVertices.push_back((float)i);
         gridVertices.push_back((float)size);  gridVertices.push_back(0.0f); gridVertices.push_back((float)i);
@@ -602,11 +916,9 @@ void initGrid() {
 void drawGrid(glm::mat4 view, glm::mat4 projection) {
     glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 1);
     glUniform3f(glGetUniformLocation(myCustomShader.shaderProgram, "unifiedColor"), 0.5f, 0.5f, 0.5f);
-    
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(glm::mat4(1.0f)));
-
     glBindVertexArray(gridVAO);
     glDrawArrays(GL_LINES, 0, gridVertexCount);
     glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 0);
@@ -633,7 +945,6 @@ void drawGizmo(glm::mat4 view, glm::mat4 projection, glm::mat4 model) {
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
     glUniformMatrix4fv(glGetUniformLocation(myCustomShader.shaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-
     glBindVertexArray(gizmoVAO);
     glUniform3f(glGetUniformLocation(myCustomShader.shaderProgram, "unifiedColor"), 1.0f, 0.0f, 0.0f);
     glDrawArrays(GL_LINES, 0, 2);
@@ -641,7 +952,6 @@ void drawGizmo(glm::mat4 view, glm::mat4 projection, glm::mat4 model) {
     glDrawArrays(GL_LINES, 2, 2);
     glUniform3f(glGetUniformLocation(myCustomShader.shaderProgram, "unifiedColor"), 0.0f, 0.0f, 1.0f);
     glDrawArrays(GL_LINES, 4, 2);
-
     glUniform1i(glGetUniformLocation(myCustomShader.shaderProgram, "isUnlit"), 0);
     glEnable(GL_DEPTH_TEST);
 }
@@ -703,11 +1013,9 @@ void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
       SceneObject& obj = sceneObjects[selectedObjectIndex];
       float sens = 0.05f;
       if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) sens *= 0.1f;
-
       float dx = (float)(xpos - lastX);
       float dy = (float)(lastY - ypos);
       lastX = xpos; lastY = ypos;
-
       if (currentMode == MODE_MOVE) {
           glm::vec3 front = glm::normalize(glm::vec3(myCamera.getFrontDirection().x, 0, myCamera.getFrontDirection().z));
           glm::vec3 right = glm::normalize(glm::cross(front, glm::vec3(0,1,0)));
@@ -724,7 +1032,6 @@ void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
   }
 
   if (!cursorLocked) { lastX = xpos; lastY = ypos; return; }
-  
   if (firstMouse) { lastX = xpos; lastY = ypos; firstMouse = false; }
   float xoffset = (xpos - lastX) * 0.1f;
   float yoffset = (lastY - ypos) * 0.1f;

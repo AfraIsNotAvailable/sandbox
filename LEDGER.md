@@ -33,4 +33,16 @@
 * **Object Importer:** Added a dedicated "Import Object" section at the top of the interface. Users can input a model path (e.g., `objects/stall.obj`) and optionally a texture path to load external assets.
 * **Material Support:** Added `useSolidColor` and `customTextureID` properties to `SceneObject`. Objects can now be rendered with a solid color (via `objectColor` shader uniform) or a custom loaded texture, toggled via the interface.
 * **UI Reorganization:** Collapsed the old "Spawner" into a header, moved the Importer to the top, and added a "Show Grid" checkbox to Global Settings.
-* **Startup:** The scene now initializes as empty (no default Nanosuit/Cube), and the selection state starts at `-1` (nothing selected).
+* **Startup:** The scene now initializes as empty (no default Nanosuit/Cube), and the selection state starts at `-1` (nothing selected).- Deselected all objects at startup and cleared the initial scene.
+* Fixed selection outline rendering by enabling GL_CULL_FACE.
+* Replaced AABB selection with precise Ray-Triangle Intersection (Möller-Trumbore).
+* Implemented full Shadow Mapping (Depth FBO + Shadow Pass).
+* Updated GUI: Added Object/Texture Importer, moved Spawner to top, added Grid toggle.* **Camera & Resize:** Fixed camera stretching and aspect ratio issues by querying `glfwGetFramebufferSize` dynamically in the render loop.
+* **Selection:** Fixed "inverted" selection bug by synchronizing the Projection Matrix used in Ray Casting with the actual window dimensions. Kept precise Ray-Triangle intersection.
+* **UI:** Restored Context Menu functionality (Reset Pos/Rot/Scale) and fixed the issue where the menu would not close on outside click.
+* **Rendering:** Implemented Stencil Buffer outlining to create a clean, thin border that does not overlap the object body.
+* **Fixes:** Added the missing global variable `showObjContextMenu` which was causing a compilation error.
+* **Logic:** Corrected the ImGui popup logic to immediately reset the boolean flag (`showObjContextMenu = false`) after triggering the popup, preventing the context menu from being unresponsive or flickering.
+* **Environment:** Expanded the World Grid size from 20 to 100.
+* **Skybox:** Implemented a Procedural Skybox Shader (`skybox.vert`, `skybox.frag`) to simulate the sky without needing external textures.
+* **Day/Night Cycle:** Implemented an automated cycle that updates the Sun's position, Sky color gradients, global light color, and fog color based on a "Time of Day" variable. Added ImGui controls for Time and Cycle Speed.
